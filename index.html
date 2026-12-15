@@ -30,10 +30,8 @@ html, body {
     flex-direction: column;
     justify-content: center;
     align-items: center;
-    /* AJUSTE: Largura total para ser ajustável no Google Sites */
     width: 100%; 
     position: relative;
-    /* AJUSTE: Altura mínima para manter o visual e tirar o branco do fundo */
     min-height: 400px;
     padding-bottom: 70px; 
     overflow: hidden;
@@ -57,12 +55,23 @@ html, body {
     text-align: center;
     font-weight: bold;
     font-size: 1.2rem;
-    margin-bottom: 1rem;
+    margin-bottom: 0.5rem;
+}
+
+.player-status {
+    font-family: var(--fonte-frase);
+    font-size: 0.85rem;
+    color: #d4d4d4;
+    min-height: 1.2rem;
+    margin-bottom: 0.75rem;
+    text-align: center;
+    z-index: 2;
+    position: relative;
 }
 
 .player-audio { 
     width: 100%; 
-    max-width: 600px; /* Limite para a barra não ficar gigante em telas ultra-largas */
+    max-width: 600px;
     z-index: 2; 
     position: relative; 
 }
@@ -101,6 +110,7 @@ html, body {
 <div class="player-container">
     <div class="player-logo"></div>
     <div class="player-phrase"><span>Clique e ouça!<br>Rádio Diversidade Poa</span></div>
+    <div id="playerStatus" class="player-status"></div>
     <audio id="radioPlayer" autoplay controls class="player-audio" src="https://stream.nodecast.com.br/6732/live"></audio>
     <div class="classificacao-container">
         <img src="https://raw.githubusercontent.com/radio-diversidade-poa/player_radio_diversidade_poa_listen2myradio/main/images/selo-livre.png" alt="L" class="selo-l">
@@ -110,10 +120,101 @@ html, body {
 </div>
 
 <script>
+const STREAM_URL = 'https://stream.nodecast.com.br/6732/live';
+const RECONNECT_DELAY_MS = 6000;
+
 const radioPlayer = document.getElementById('radioPlayer');
-radioPlayer.addEventListener('ended', () => {
-    setTimeout(() => { radioPlayer.load(); radioPlayer.play().catch(e => console.error(e)); }, 5000);
+const playerStatus = document.getElementById('playerStatus');
+
+let reconnectTimer = null;
+let userPausedManually = false;
+let isReconnecting = false;
+
+function clearReconnectTimer() {
+    if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+    }
+}
+
+function getStreamUrlWithCacheBust() {
+    const sep = STREAM_URL.includes('?') ? '&' : '?';
+    return `${STREAM_URL}${sep}t=${Date.now()}`;
+}
+
+function attemptReconnect() {
+    if (userPausedManually) return;
+    clearReconnectTimer();
+    isReconnecting = true;
+    playerStatus.textContent = 'Oscilação na conexão — tentando reconectar...';
+
+    reconnectTimer = setTimeout(() => {
+        if (userPausedManually) return;
+
+        radioPlayer.src = getStreamUrlWithCacheBust();
+        radioPlayer.load();
+
+        const playPromise = radioPlayer.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+            playPromise
+                .then(() => {
+                    isReconnecting = false;
+                    playerStatus.textContent = '';
+                })
+                .catch(() => {
+                    // Se o navegador exigir clique do usuário ou o stream ainda estiver voltando, tenta de novo
+                    playerStatus.textContent = 'Reconectando... (se precisar, clique em Play)';
+                    attemptReconnect();
+                });
+        }
+    }, RECONNECT_DELAY_MS);
+}
+
+radioPlayer.addEventListener('playing', () => {
+    userPausedManually = false;
+    isReconnecting = false;
+    clearReconnectTimer();
+    playerStatus.textContent = '';
+    animating = true;
+    draw();
 });
+
+radioPlayer.addEventListener('pause', () => {
+    animating = false;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Só marca como pausa manual se não estivermos no meio de uma tentativa de reconexão
+    if (!isReconnecting) {
+        userPausedManually = true;
+        clearReconnectTimer();
+        playerStatus.textContent = '';
+    }
+});
+
+radioPlayer.addEventListener('error', () => {
+    if (!userPausedManually) {
+        attemptReconnect();
+    }
+});
+
+radioPlayer.addEventListener('stalled', () => {
+    if (!userPausedManually) {
+        attemptReconnect();
+    }
+});
+
+radioPlayer.addEventListener('ended', () => {
+    if (!userPausedManually) {
+        attemptReconnect();
+    }
+});
+
+window.addEventListener('online', () => {
+    if (!userPausedManually) {
+        attemptReconnect();
+    }
+});
+
 const canvas = document.getElementById('audioVisualizer');
 const ctx = canvas.getContext('2d');
 function resizeCanvas() { 
@@ -143,8 +244,6 @@ function draw() {
     }
     hue += 0.5; if (hue > 360) hue = 0;
 }
-radioPlayer.addEventListener('play', () => { animating = true; draw(); });
-radioPlayer.addEventListener('pause', () => { animating = false; ctx.clearRect(0, 0, canvas.width, canvas.height); });
 </script>
 </body>
 </html>
