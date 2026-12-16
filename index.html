@@ -110,7 +110,7 @@ html, body {
 <div class="player-container">
     <div class="player-logo"></div>
     <div class="player-phrase"><span>Clique e ouça!<br>Rádio Diversidade Poa</span></div>
-    <div id="playerStatus" class="player-status"></div>
+    <div id="playerStatus" class="player-status">Clique no play para ouvir a rádio</div>
     <audio id="radioPlayer" autoplay controls preload="none" class="player-audio" src="https://stream.nodecast.com.br/6732/live"></audio>
     <div class="classificacao-container">
         <img src="https://raw.githubusercontent.com/radio-diversidade-poa/player_radio_diversidade_poa_listen2myradio/main/images/selo-livre.png" alt="L" class="selo-l">
@@ -141,6 +141,10 @@ let lastObservedTime = 0;
 let animating = false;
 let hue = 260;
 let bars = [];
+
+function setStatus(text) {
+    playerStatus.textContent = text || '';
+}
 
 function resizeCanvas() {
     canvas.width = canvas.clientWidth;
@@ -211,16 +215,16 @@ function startPlayback(freshUrl) {
                 retryAttempt = 0;
                 isReconnecting = false;
                 lastProgressTime = Date.now();
-                playerStatus.textContent = '';
+                setStatus('Você está ouvindo a nossa programação');
             })
             .catch((err) => {
                 isReconnecting = false;
                 if (err && err.name === 'NotAllowedError') {
                     userPausedManually = true;
-                    playerStatus.textContent = 'Clique em Play para ouvir a rádio.';
+                    setStatus('Clique no play para ouvir a rádio');
                     return;
                 }
-                scheduleReconnect('Oscilação na transmissão — reconectando...');
+                scheduleReconnect('Oscilação no sinal — reconectando...');
             });
     }
 }
@@ -231,7 +235,7 @@ function scheduleReconnect(message) {
 
     isReconnecting = true;
     retryAttempt += 1;
-    playerStatus.textContent = message || 'Reconectando o sinal...';
+    setStatus(message || 'Reconectando o sinal...');
 
     const waitMs = getBackoffDelay();
     reconnectTimer = setTimeout(() => {
@@ -258,7 +262,7 @@ radioPlayer.addEventListener('playing', () => {
     lastProgressTime = Date.now();
     lastObservedTime = radioPlayer.currentTime;
     clearReconnectTimer();
-    playerStatus.textContent = '';
+    setStatus('Você está ouvindo a nossa programação');
     animating = true;
     draw();
 });
@@ -267,15 +271,13 @@ radioPlayer.addEventListener('pause', () => {
     animating = false;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    // Se a pausa veio de erro ou reconexão em curso, não trata como pausa do ouvinte
     if (isReconnecting || reconnectTimer) {
         return;
     }
 
-    // Se o usuário clicou pause manualmente no controle nativo
     userPausedManually = true;
     clearReconnectTimer();
-    playerStatus.textContent = '';
+    setStatus('Clique no play para ouvir a rádio');
 });
 
 radioPlayer.addEventListener('error', () => {
@@ -298,7 +300,6 @@ window.addEventListener('online', () => {
     }
 });
 
-// Watchdog: detecta quando o player ficou travado sem avançar o tempo por muito tempo
 watchdogTimer = setInterval(() => {
     if (userPausedManually || radioPlayer.paused || isReconnecting || reconnectTimer) {
         return;
@@ -309,7 +310,6 @@ watchdogTimer = setInterval(() => {
     }
 }, STALL_CHECK_MS);
 
-// Tentativa inicial de reprodução segura
 window.addEventListener('load', () => {
     startPlayback(false);
 });
