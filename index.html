@@ -14,9 +14,9 @@
     --fonte-frase: 'Open Sans', sans-serif;
 }
 * { box-sizing: border-box; }
-html, body { 
-    margin: 0; 
-    padding: 0; 
+html, body {
+    margin: 0;
+    padding: 0;
     background-color: transparent !important;
 }
 
@@ -30,10 +30,10 @@ html, body {
     flex-direction: column;
     justify-content: center;
     align-items: center;
-    width: 100%; 
+    width: 100%;
     position: relative;
     min-height: 400px;
-    padding-bottom: 70px; 
+    padding-bottom: 70px;
     overflow: hidden;
 }
 
@@ -69,11 +69,11 @@ html, body {
     position: relative;
 }
 
-.player-audio { 
-    width: 100%; 
+.player-audio {
+    width: 100%;
     max-width: 600px;
-    z-index: 2; 
-    position: relative; 
+    z-index: 2;
+    position: relative;
 }
 
 .classificacao-container {
@@ -121,10 +121,10 @@ html, body {
 
 <script>
 const STREAM_URL = 'https://stream.nodecast.com.br/6732/live';
-const BASE_RETRY_MS = 4000;
-const MAX_RETRY_MS = 20000;
-const STALL_CHECK_MS = 3000;
-const STALL_LIMIT_MS = 12000;
+const BASE_RETRY_MS = 1500;
+const MAX_RETRY_MS = 6000;
+const STALL_CHECK_MS = 1500;
+const STALL_LIMIT_MS = 4500;
 
 const radioPlayer = document.getElementById('radioPlayer');
 const playerStatus = document.getElementById('playerStatus');
@@ -132,12 +132,11 @@ const canvas = document.getElementById('audioVisualizer');
 const ctx = canvas.getContext('2d');
 
 let reconnectTimer = null;
-let watchdogTimer = null;
 let userPausedManually = false;
-let isReconnecting = false;
+let internalResetting = false;
 let retryAttempt = 0;
 let lastProgressTime = Date.now();
-let lastObservedTime = 0;
+let lastObservedTime = -1;
 let animating = false;
 let hue = 260;
 let bars = [];
@@ -184,69 +183,79 @@ function clearReconnectTimer() {
     }
 }
 
-function getStreamUrl() {
+function getFreshStreamUrl() {
     const sep = STREAM_URL.includes('?') ? '&' : '?';
     return `${STREAM_URL}${sep}t=${Date.now()}`;
 }
 
-function getBackoffDelay() {
-    const delay = BASE_RETRY_MS * Math.pow(1.5, Math.min(retryAttempt, 4));
+function getRetryDelay() {
+    const delay = BASE_RETRY_MS * Math.pow(1.35, Math.min(retryAttempt, 5));
     return Math.min(delay, MAX_RETRY_MS);
 }
 
-function startPlayback(freshUrl) {
+function attemptPlay(useFreshUrl) {
     if (userPausedManually) return;
     clearReconnectTimer();
-    isReconnecting = true;
 
-    if (freshUrl) {
+    internalResetting = true;
+    if (useFreshUrl) {
         radioPlayer.pause();
-        radioPlayer.src = getStreamUrl();
+        radioPlayer.removeAttribute('src');
+        radioPlayer.load();
+        radioPlayer.src = getFreshStreamUrl();
+        radioPlayer.load();
+    } else if (!radioPlayer.src) {
+        radioPlayer.src = STREAM_URL;
         radioPlayer.load();
     }
 
     lastProgressTime = Date.now();
     lastObservedTime = radioPlayer.currentTime;
 
-    const playPromise = radioPlayer.play();
-    if (playPromise && typeof playPromise.then === 'function') {
-        playPromise
+    const promise = radioPlayer.play();
+    if (promise && typeof promise.then === 'function') {
+        promise
             .then(() => {
+                internalResetting = false;
                 retryAttempt = 0;
-                isReconnecting = false;
                 lastProgressTime = Date.now();
                 setStatus('Você está ouvindo a nossa programação');
             })
             .catch((err) => {
-                isReconnecting = false;
+                internalResetting = false;
                 if (err && err.name === 'NotAllowedError') {
-                    userPausedManually = true;
                     setStatus('Clique no play para ouvir a rádio');
                     return;
                 }
                 scheduleReconnect('Oscilação no sinal — reconectando...');
             });
+    } else {
+        setTimeout(() => {
+            internalResetting = false;
+        }, 250);
     }
 }
 
 function scheduleReconnect(message) {
-    if (userPausedManually) return;
-    if (reconnectTimer) return;
+    if (userPausedManually || reconnectTimer) return;
 
-    isReconnecting = true;
     retryAttempt += 1;
     setStatus(message || 'Reconectando o sinal...');
 
-    const waitMs = getBackoffDelay();
+    const delay = getRetryDelay();
     reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
-        if (userPausedManually) {
-            isReconnecting = false;
-            return;
+        if (!userPausedManually) {
+            attemptPlay(true);
         }
-        startPlayback(true);
-    }, waitMs);
+    }, delay);
 }
+
+radioPlayer.addEventListener('play', () => {
+    userPausedManually = false;
+    clearReconnectTimer();
+    lastProgressTime = Date.now();
+});
 
 radioPlayer.addEventListener('timeupdate', () => {
     if (radioPlayer.currentTime !== lastObservedTime) {
@@ -257,7 +266,7 @@ radioPlayer.addEventListener('timeupdate', () => {
 
 radioPlayer.addEventListener('playing', () => {
     userPausedManually = false;
-    isReconnecting = false;
+    internalResetting = false;
     retryAttempt = 0;
     lastProgressTime = Date.now();
     lastObservedTime = radioPlayer.currentTime;
@@ -267,11 +276,23 @@ radioPlayer.addEventListener('playing', () => {
     draw();
 });
 
+radioPlayer.addEventListener('waiting', () => {
+    if (!userPausedManually) {
+        setStatus('Carregando fluxo...');
+    }
+});
+
+radioPlayer.addEventListener('stalled', () => {
+    if (!userPausedManually) {
+        scheduleReconnect('Fluxo travou — tentando retomar...');
+    }
+});
+
 radioPlayer.addEventListener('pause', () => {
     animating = false;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    if (isReconnecting || reconnectTimer) {
+    if (internalResetting || reconnectTimer) {
         return;
     }
 
@@ -296,22 +317,21 @@ window.addEventListener('online', () => {
     if (!userPausedManually) {
         retryAttempt = 0;
         clearReconnectTimer();
-        startPlayback(true);
+        attemptPlay(true);
     }
 });
 
-watchdogTimer = setInterval(() => {
-    if (userPausedManually || radioPlayer.paused || isReconnecting || reconnectTimer) {
+setInterval(() => {
+    if (userPausedManually || radioPlayer.paused || internalResetting || reconnectTimer) {
         return;
     }
-    const elapsedWithoutProgress = Date.now() - lastProgressTime;
-    if (elapsedWithoutProgress >= STALL_LIMIT_MS) {
-        scheduleReconnect('Áudio travou — tentando retomar automaticamente...');
+    if (Date.now() - lastProgressTime >= STALL_LIMIT_MS) {
+        scheduleReconnect('Áudio parou de avançar — reconectando...');
     }
 }, STALL_CHECK_MS);
 
 window.addEventListener('load', () => {
-    startPlayback(false);
+    attemptPlay(false);
 });
 </script>
 </body>
